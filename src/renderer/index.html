@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>ARGO QC</title>
+  <link rel="stylesheet" href="./timeline/multiTrackTimeline.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">ARGO QC</div>
+    <div id="fileName" class="file">arraste um vídeo para começar</div>
+    <div id="status" class="status idle">IDLE</div>
+  </header>
+
+  <main class="app">
+    <aside class="sidebar">
+
+      <!-- Drop zone -->
+      <div id="dropzone" class="dropzone">
+        Arraste um arquivo .mov / .mxf / .mp4 / .wav aqui
+      </div>
+
+      <!-- Seletor de perfil QC — populado dinamicamente via argoQC.listProfiles() -->
+      <label class="preset-row">
+        <span>Perfil QC</span>
+        <select id="qcProfile">
+          <option value="streaming">Streaming (padrão)</option>
+        </select>
+      </label>
+
+      <!-- Botão cancelar — visível apenas durante análise -->
+      <button id="btnCancel" class="btn-cancel hidden">✕ Cancelar análise</button>
+
+      <!-- Barra de progresso — visível apenas durante análise -->
+      <div id="progressWrap" class="progress-wrap hidden">
+        <div id="progressFill" class="progress-fill"></div>
+        <span id="progressLabel" class="progress-label">Iniciando…</span>
+      </div>
+
+      <!-- Barra de veredito + score — aparece após análise -->
+      <div id="verdictBar" class="verdict-bar hidden">
+        <div id="verdictBadge" class="verdict-badge">—</div>
+        <div id="verdictScore" class="verdict-score">—</div>
+      </div>
+
+      <!-- Exportação de relatórios — aparece após análise concluída -->
+      <div id="reportActions" class="report-actions hidden">
+        <button id="btnExportPdf" class="btn-report">Laudo PDF</button>
+        <button id="btnExportDocx" class="btn-report">Ficha DOCX</button>
+      </div>
+
+      <!-- Abas: Resumo / Markers / Compliance -->
+      <div class="tab-bar">
+        <button class="tab active" data-tab="resumo">Resumo</button>
+        <button class="tab"        data-tab="markers">Markers</button>
+        <button class="tab"        data-tab="compliance">Compliance</button>
+      </div>
+
+      <!-- Aba Resumo: metadados técnicos + ferramentas -->
+      <div id="tab-resumo" class="tab-panel">
+        <h3>Metadados</h3>
+        <div id="summary" class="summary">Aguardando arquivo…</div>
+        <h3>Ferramentas</h3>
+        <div id="tools" class="tools"></div>
+      </div>
+
+      <!-- Aba Markers: lista de eventos timed (do unify pipeline) -->
+      <div id="tab-markers" class="tab-panel hidden">
+        <div id="markers" class="markers"></div>
+      </div>
+
+      <!-- Aba Compliance: todos os checks QC pesado com pass/warn/fail -->
+      <div id="tab-compliance" class="tab-panel hidden">
+        <div id="compliance" class="compliance"></div>
+      </div>
+
+    </aside>
+
+    <section class="stage">
+      <!-- Player wrap: vídeo + canvas fallback (para ProRes/MXF/DNxHD) -->
+      <div class="player-wrap">
+        <video id="player"></video>
+        <!-- framePreview: mostra frames via ffmpeg quando Chromium não decodifica o codec -->
+        <canvas id="framePreview" class="frame-preview" width="960" height="540"></canvas>
+      </div>
+
+      <!-- Barra de transport customizada -->
+      <div class="transport">
+        <button id="btnStart"      class="btn-tp"          title="Início">⏮</button>
+        <button id="btnPrevMarker" class="btn-tp btn-mkrnav" title="Marker anterior">◀●</button>
+        <button id="btnRewind"     class="btn-tp"          title="−5s">⏪</button>
+        <button id="btnPlay"       class="btn-tp btn-tp-play" title="Play / Pause">▶</button>
+        <button id="btnForward"    class="btn-tp"          title="+5s">⏩</button>
+        <button id="btnNextMarker" class="btn-tp btn-mkrnav" title="Próximo marker">●▶</button>
+        <span   id="markerCounter" class="marker-counter"></span>
+        <span   id="transportTc"   class="transport-tc">--:-- / --:--</span>
+      </div>
+
+      <div class="timeline-shell">
+        <div class="track-labels">
+          <div>V1</div><div>A1</div><div>LUFS</div><div>QC</div>
+        </div>
+        <canvas id="timeline" width="1400" height="320"></canvas>
+      </div>
+
+      <p class="hint">Read-only — apenas analisa, marca e relata. Nenhum arquivo é modificado.</p>
+    </section>
+  </main>
+
+  <!-- Tooltip de marker: frame do vídeo + info de severidade -->
+  <div id="markerTooltip" class="marker-tooltip hidden">
+    <canvas id="thumbCanvas" width="200" height="113"></canvas>
+    <div class="tooltip-info">
+      <span id="tooltipSev"  class="tooltip-sev"></span>
+      <span id="tooltipTc"   class="tooltip-tc"></span>
+      <span id="tooltipMsg"  class="tooltip-msg"></span>
+    </div>
+  </div>
+
+  <!-- Modal: Informações da Obra (preenchido antes de exportar) -->
+  <div id="modalObraInfo" class="modal-overlay hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <span class="modal-title">Informações da Obra</span>
+        <span class="modal-hint">Opcionais — em branco aparece como "—" no relatório</span>
+      </div>
+      <div class="modal-grid">
+        <label class="modal-field span2">
+          <span>Título</span>
+          <input id="obraTitulo" type="text" placeholder="Nome do filme ou obra" autocomplete="off" />
+        </label>
+        <label class="modal-field">
+          <span>Diretor(a)</span>
+          <input id="obraDiretor" type="text" placeholder="Nome do diretor" autocomplete="off" />
+        </label>
+        <label class="modal-field">
+          <span>Ano de produção</span>
+          <input id="obraAno" type="text" placeholder="2025" maxlength="4" autocomplete="off" />
+        </label>
+        <label class="modal-field">
+          <span>Tipo</span>
+          <select id="obraTipo">
+            <option value="">— selecione —</option>
+            <option>Longa-metragem</option>
+            <option>Média-metragem</option>
+            <option>Curta-metragem</option>
+            <option>Série / TV</option>
+            <option>Documentário</option>
+            <option>Animação</option>
+            <option>Videoclipe</option>
+            <option>Institucional</option>
+          </select>
+        </label>
+        <label class="modal-field">
+          <span>Gênero</span>
+          <input id="obraGenero" type="text" placeholder="Documentário, Ficção…" autocomplete="off" />
+        </label>
+        <label class="modal-field span2">
+          <span>Empresa produtora</span>
+          <input id="obraEmpresa" type="text" placeholder="Argonautas Filmes" autocomplete="off" />
+        </label>
+        <label class="modal-field">
+          <span>CNPJ</span>
+          <input id="obraCnpj" type="text" placeholder="00.000.000/0001-00" autocomplete="off" />
+        </label>
+        <label class="modal-field">
+          <span>Registro ANCINE</span>
+          <input id="obraAncine" type="text" placeholder="00000" autocomplete="off" />
+        </label>
+        <label class="modal-field span2">
+          <span>Lei / Edital / Fomento</span>
+          <input id="obraLei" type="text" placeholder="FSA / BRDE / Lei Rouanet…" autocomplete="off" />
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button id="btnModalCancelar" class="btn-modal-cancel">Cancelar</button>
+        <button id="btnModalExportar" class="btn-modal-ok">Exportar</button>
+      </div>
+    </div>
+  </div>
+
+  <style>
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,.72);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+    }
+    .modal-box {
+      background: var(--panel2);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      width: 540px;
+      padding: 28px 28px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .modal-header { display: flex; flex-direction: column; gap: 4px; }
+    .modal-title  { font-size: 15px; font-weight: 700; letter-spacing: .04em; }
+    .modal-hint   { font-size: 11px; color: var(--muted); }
+    .modal-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    .modal-field { display: flex; flex-direction: column; gap: 5px; }
+    .modal-field.span2 { grid-column: span 2; }
+    .modal-field span {
+      font-size: 10px;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .modal-field input,
+    .modal-field select {
+      background: #0e0e0e;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      color: var(--text);
+      font-size: 13px;
+      padding: 8px 10px;
+      outline: none;
+      font-family: inherit;
+      transition: border-color .15s;
+    }
+    .modal-field input:focus,
+    .modal-field select:focus  { border-color: #555; }
+    .modal-field select option { background: #111; }
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+      padding-top: 4px;
+    }
+    .btn-modal-cancel {
+      background: transparent;
+      border: 1px solid var(--line);
+      color: var(--muted);
+      border-radius: 8px;
+      padding: 8px 18px;
+      font-family: inherit;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .btn-modal-cancel:hover { border-color: #555; color: var(--text); }
+    .btn-modal-ok {
+      background: var(--ok);
+      border: none;
+      color: #052;
+      border-radius: 8px;
+      padding: 8px 22px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-modal-ok:hover { filter: brightness(1.12); }
+
+    /* ── Player wrap + frame preview canvas ─────────── */
+    .player-wrap {
+      position: relative;
+      flex: 1;
+      background: #000;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .player-wrap > video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+    .frame-preview {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: none;       /* oculto por padrão */
+      background: #000;
+    }
+    .frame-preview.active { display: block; }
+
+    /* ── Marker nav buttons ──────────────────────────── */
+    .btn-mkrnav {
+      font-size: 10px;
+      padding: 5px 9px;
+      letter-spacing: -.02em;
+      color: #aaa;
+    }
+    .btn-mkrnav:hover { color: var(--text); }
+    .marker-counter {
+      font-family: "SF Mono", "Menlo", monospace;
+      font-size: 10px;
+      color: var(--muted);
+      min-width: 3.2em;
+      text-align: center;
+      letter-spacing: .04em;
+    }
+
+    /* ── Transport bar ──────────────────────────────── */
+    .transport {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 2px 0;
+    }
+    .btn-tp {
+      background: #151515;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      color: var(--text);
+      font-size: 14px;
+      padding: 5px 12px;
+      cursor: pointer;
+      transition: background .12s;
+    }
+    .btn-tp:hover   { background: #242424; }
+    .btn-tp:active  { background: #2e2e2e; }
+    .btn-tp-play    { padding: 5px 18px; font-size: 16px; }
+    .transport-tc {
+      font-family: "SF Mono", "Menlo", monospace;
+      font-size: 11px;
+      color: var(--muted);
+      margin-left: auto;
+      letter-spacing: .04em;
+    }
+
+    /* ── Tooltip de marker ──────────────────────────── */
+    .marker-tooltip {
+      position: fixed;
+      z-index: 900;
+      background: #111;
+      border: 1px solid #2a2a2a;
+      border-radius: 10px;
+      overflow: hidden;
+      pointer-events: none;
+      box-shadow: 0 8px 28px rgba(0,0,0,.72);
+      width: 200px;
+    }
+    #thumbCanvas {
+      display: block;
+      width: 200px;
+      height: 113px;
+      background: #000;
+    }
+    .tooltip-info {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 10px;
+      border-top: 1px solid #222;
+    }
+    .tooltip-sev {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .tooltip-tc {
+      font-family: "SF Mono", "Menlo", monospace;
+      font-size: 10px;
+      color: #888;
+      white-space: nowrap;
+    }
+    .tooltip-msg {
+      font-size: 11px;
+      color: #e9e9e9;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  </style>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

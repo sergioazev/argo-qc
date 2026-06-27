@@ -1,0 +1,57 @@
+{
+  "name": "argo-qc",
+  "version": "2.1.0",
+  "description": "ARGO QC — análise técnica audiovisual read-only orientada por timeline (Electron/macOS)",
+  "main": "src/main/main.js",
+  "type": "module",
+  "scripts": {
+    "start": "electron .",
+    "smoke": "node smoke.js",
+    "build": "electron-builder --mac --arm64"
+  },
+  "devDependencies": {
+    "electron": "^42.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "tv.argonautas.argo-qc",
+    "productName": "Argo QC",
+    "copyright": "© 2026 Argonautas Filmes",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "policies/**/*",
+      "cli.js",
+      "package.json",
+      "!**/*.test.*",
+      "!src/**/*.md"
+    ],
+    "mac": {
+      "category": "public.app-category.video",
+      "identity": null,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ]
+    },
+    "dmg": {
+      "title": "Argo QC ${version}",
+      "window": {
+        "width": 540,
+        "height": 380
+      }
+    }
+  }
+}
